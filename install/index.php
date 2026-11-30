@@ -1,5 +1,6 @@
 <?php
 
+use Bitrix\Main\Application;
 use Bitrix\Main\Loader;
 use Bitrix\Main\Localization\Loc;
 use Bitrix\Main\ModuleManager;
@@ -8,6 +9,8 @@ Loc::loadMessages(__FILE__);
 
 class romb_leadtracker extends CModule
 {
+    private const TABLE_NAME = 'b_romb_leadtracker_lead';
+
     public function __construct()
     {
         $arModuleVersion = [];
@@ -37,11 +40,15 @@ class romb_leadtracker extends CModule
     }
 
     /**
-     * Установка модуля.
+     * Штатная установка модуля.
      */
     public function DoInstall()
     {
         global $APPLICATION;
+
+        if (ModuleManager::isModuleInstalled($this->MODULE_ID)) {
+            return true;
+        }
 
         if (!Loader::includeModule('form')) {
             $APPLICATION->ThrowException(
@@ -51,22 +58,135 @@ class romb_leadtracker extends CModule
             return false;
         }
 
-        if (!ModuleManager::isModuleInstalled($this->MODULE_ID)) {
+        $connection = Application::getConnection();
+
+        $tableCreated = false;
+
+        try {
+            if ($connection->isTableExists(self::TABLE_NAME)) {
+                $APPLICATION->ThrowException(
+                    Loc::getMessage('ROMB_LEADTRACKER_TABLE_EXISTS')
+                );
+
+                return false;
+            }
+
+            $this->InstallDB();
+
+            $tableCreated = true;
+
             ModuleManager::registerModule($this->MODULE_ID);
+
+            return true;
+
+        } catch (\Throwable $exception) {
+
+            error_log(
+                '[romb.leadtracker] Install error: ' .
+                $exception->getMessage()
+            );
+
+            // Компенсирующее удаление только той таблицы,
+            // которая была создана в рамках данной установки.
+            if (
+                $tableCreated
+                && !ModuleManager::isModuleInstalled($this->MODULE_ID)
+            ) {
+                try {
+                    $this->UnInstallDB();
+
+                } catch (\Throwable $rollbackException) {
+                    error_log(
+                        '[romb.leadtracker] Rollback error: ' .
+                        $rollbackException->getMessage()
+                    );
+                }
+            }
+
+            $APPLICATION->ThrowException(
+                Loc::getMessage('ROMB_LEADTRACKER_INSTALL_ERROR')
+            );
+
+            return false;
         }
+    }
+
+    /**
+     * Штатное удаление модуля.
+     */
+    public function DoUninstall()
+    {
+        global $APPLICATION;
+
+        if (!ModuleManager::isModuleInstalled($this->MODULE_ID)) {
+            return true;
+        }
+
+        try {
+            $this->UnInstallDB();
+
+            ModuleManager::unRegisterModule($this->MODULE_ID);
+
+            return true;
+
+        } catch (\Throwable $exception) {
+
+            error_log(
+                '[romb.leadtracker] Uninstall error: ' .
+                $exception->getMessage()
+            );
+
+            $APPLICATION->ThrowException(
+                Loc::getMessage('ROMB_LEADTRACKER_UNINSTALL_ERROR')
+            );
+
+            return false;
+        }
+    }
+
+    /**
+     * Создание таблиц модуля.
+     */
+    public function InstallDB()
+    {
+        $this->executeSqlFile(
+            __DIR__ . '/db/mysql/install.sql'
+        );
 
         return true;
     }
 
     /**
-     * Удаление модуля.
+     * Удаление таблиц модуля.
      */
-    public function DoUninstall()
+    public function UnInstallDB()
     {
-        if (ModuleManager::isModuleInstalled($this->MODULE_ID)) {
-            ModuleManager::unRegisterModule($this->MODULE_ID);
-        }
+        $this->executeSqlFile(
+            __DIR__ . '/db/mysql/uninstall.sql'
+        );
 
         return true;
+    }
+
+    /**
+     * Выполнение SQL-файла, содержащего один DDL-запрос.
+     */
+    private function executeSqlFile(string $file): void
+    {
+        if (!is_file($file) || !is_readable($file)) {
+            throw new \RuntimeException(
+                'SQL file is not readable: ' . basename($file)
+            );
+        }
+
+        $sql = file_get_contents($file);
+
+        if ($sql === false || trim($sql) === '') {
+            throw new \RuntimeException(
+                'SQL file is empty: ' . basename($file)
+            );
+        }
+
+        Application::getConnection()->queryExecute($sql);
     }
 }
