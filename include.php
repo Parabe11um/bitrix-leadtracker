@@ -17,5 +17,11 @@ Loader::registerAutoLoadClasses(
 
         'Romb\LeadTracker\Event\FormHandler' =>
             'lib/event/formhandler.php',
+
+        'Romb\LeadTracker\Agent' =>
+            'lib/agent.php',
+
+        'Romb\LeadTracker\Service\OverdueLogger' =>
+            'lib/service/overduelogger.php',
     ]
 );

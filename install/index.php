@@ -80,6 +80,8 @@ class romb_leadtracker extends CModule
 
             ModuleManager::registerModule($this->MODULE_ID);
 
+            $this->InstallAgents();
+
             return true;
 
         } catch (\Throwable $exception) {
@@ -91,19 +93,38 @@ class romb_leadtracker extends CModule
 
             // Компенсирующее удаление только той таблицы,
             // которая была создана в рамках данной установки.
-            if (
-                $tableCreated
-                && !ModuleManager::isModuleInstalled($this->MODULE_ID)
-            ) {
+            if ($tableCreated) {
+                foreach ([
+                    'UnInstallAgents',
+                    'UnInstallEvents',
+                    'UnInstallDB',
+                ] as $method) {
+                    try {
+                        $this->$method();
+
+                    } catch (\Throwable $rollbackException) {
+                        error_log(
+                            '[romb.leadtracker] Rollback error: ' .
+                            $method . ': ' .
+                            get_class($rollbackException)
+                        );
+                    }
+                }
+
                 try {
-                    $this->UnInstallEvents();
-
-                    $this->UnInstallDB();
-
+                    if (
+                        ModuleManager::isModuleInstalled(
+                            $this->MODULE_ID
+                        )
+                    ) {
+                        ModuleManager::unRegisterModule(
+                            $this->MODULE_ID
+                        );
+                    }
                 } catch (\Throwable $rollbackException) {
                     error_log(
-                        '[romb.leadtracker] Rollback error: ' .
-                        $rollbackException->getMessage()
+                        '[romb.leadtracker] Module rollback error: ' .
+                        get_class($rollbackException)
                     );
                 }
             }
@@ -128,6 +149,8 @@ class romb_leadtracker extends CModule
         }
 
         try {
+            $this->UnInstallAgents();
+
             $this->UnInstallEvents();
 
             $this->UnInstallDB();
@@ -149,6 +172,47 @@ class romb_leadtracker extends CModule
 
             return false;
         }
+    }
+
+    /**
+     * Регистрация агента мониторинга.
+     */
+    public function InstallAgents()
+    {
+        if (!Loader::includeModule($this->MODULE_ID)) {
+            throw new \RuntimeException(
+                'Unable to load LeadTracker module.'
+            );
+        }
+
+        $agentId = \CAgent::AddAgent(
+            \Romb\LeadTracker\Agent::CALLBACK,
+            $this->MODULE_ID,
+            'N',
+            \Romb\LeadTracker\Agent::INTERVAL_SECONDS,
+            '',
+            'Y',
+            '',
+            100
+        );
+
+        if ((int) $agentId <= 0) {
+            throw new \RuntimeException(
+                'Unable to register LeadTracker agent.'
+            );
+        }
+
+        return true;
+    }
+
+    /**
+     * Удаление агентов данного модуля.
+     */
+    public function UnInstallAgents()
+    {
+        \CAgent::RemoveModuleAgents($this->MODULE_ID);
+
+        return true;
     }
 
     /**
