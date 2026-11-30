@@ -159,6 +159,10 @@ class romb_leadtracker extends CModule
 
             $this->UnInstallDB();
 
+            \Bitrix\Main\Config\Option::delete(
+                $this->MODULE_ID
+            );
+
             ModuleManager::unRegisterModule($this->MODULE_ID);
 
             return true;
@@ -178,115 +182,368 @@ class romb_leadtracker extends CModule
         }
     }
 
+    private const ROUTE_CONDITION =
+        '#^/lead(?:/[^?]*)?(?:\?.*)?$#';
+
+    private const ROUTE_PATH =
+        '/bitrix/services/romb_leadtracker.php';
+
     /**
-     * Установка административной страницы.
-     *
-     * Существующие файлы не перезаписываются.
+     * Файлы-переходники, принадлежащие модулю.
+     */
+    private function getInstalledFiles(): array
+    {
+        $root = rtrim(
+            Application::getDocumentRoot(),
+            '/'
+        );
+
+        return [
+            __DIR__ . '/admin/romb_leadtracker_leads.php'
+                => $root
+                    . '/bitrix/admin/romb_leadtracker_leads.php',
+
+            __DIR__ . '/services/romb_leadtracker.php'
+                => $root . self::ROUTE_PATH,
+        ];
+    }
+
+    /**
+     * Поддерживается односайтовая установка
+     * с сайтом в корневой директории.
+     */
+    private function getRouteSiteId(): string
+    {
+        $sites = \Bitrix\Main\SiteTable::getList([
+            'select' => ['LID', 'DIR', 'DEF'],
+            'filter' => ['=ACTIVE' => 'Y'],
+        ])->fetchAll();
+
+        if (
+            count($sites) !== 1
+            || $sites[0]['DIR'] !== '/'
+            || $sites[0]['DEF'] !== 'Y'
+        ) {
+            throw new \RuntimeException(
+                'LeadTracker requires one active root site.'
+            );
+        }
+
+        $siteId = (string) $sites[0]['LID'];
+
+        $siteRoot = realpath(
+            \Bitrix\Main\SiteTable::getDocumentRoot(
+                $siteId
+            )
+        );
+
+        $documentRoot = realpath(
+            Application::getDocumentRoot()
+        );
+
+        if (
+            $siteRoot === false
+            || $documentRoot === false
+            || $siteRoot !== $documentRoot
+        ) {
+            throw new \RuntimeException(
+                'Unexpected site document root.'
+            );
+        }
+
+        return $siteId;
+    }
+
+    private function getRouteFields(): array
+    {
+        return [
+            'CONDITION' => self::ROUTE_CONDITION,
+            'RULE' => '',
+            'ID' => null,
+            'PATH' => self::ROUTE_PATH,
+            'SORT' => 100,
+        ];
+    }
+
+    private function getRelatedRoutes(
+        string $siteId
+    ): array {
+        return array_values(array_filter(
+            \Bitrix\Main\UrlRewriter::getList($siteId),
+            static function (array $rule): bool {
+                return (
+                    ($rule['CONDITION'] ?? '')
+                        === self::ROUTE_CONDITION
+                    ||
+                    ($rule['PATH'] ?? '')
+                        === self::ROUTE_PATH
+                );
+            }
+        ));
+    }
+
+    private function isOwnedRoute(
+        array $rule
+    ): bool {
+        return ($rule['CONDITION'] ?? '')
+                    === self::ROUTE_CONDITION
+            && ($rule['PATH'] ?? '')
+                    === self::ROUTE_PATH
+            && ($rule['RULE'] ?? null) === ''
+            && ($rule['ID'] ?? null) === null
+            && (int) ($rule['SORT'] ?? 0) === 100;
+    }
+
+    /**
+     * Проверка конфликтов с существующими маршрутами.
+     */
+    private function assertRouteAvailable(
+        string $siteId
+    ): void {
+        $leadPath = rtrim(
+            Application::getDocumentRoot(),
+            '/'
+        ) . '/lead';
+
+        if (file_exists($leadPath) || is_link($leadPath)) {
+            throw new \RuntimeException(
+                'Physical /lead path conflicts with LeadTracker.'
+            );
+        }
+
+        if ($this->getRelatedRoutes($siteId)) {
+            throw new \RuntimeException(
+                'LeadTracker route already exists.'
+            );
+        }
+
+        $probes = [
+            '/lead',
+            '/lead/',
+            '/lead/' . str_repeat('A', 25),
+            '/lead/' . str_repeat('A', 25) . '?test=1',
+            '/lead/invalid',
+        ];
+
+        foreach ($probes as $probe) {
+            $matches = \Bitrix\Main\UrlRewriter::getList(
+                $siteId,
+                ['QUERY' => $probe]
+            );
+
+            if ($matches) {
+                throw new \RuntimeException(
+                    'Existing URL rewrite rule conflicts with LeadTracker.'
+                );
+            }
+        }
+    }
+
+    /**
+     * Удаление только принадлежащего модулю правила.
+     */
+    private function removeRoute(
+        string $siteId
+    ): void {
+        $rules = $this->getRelatedRoutes($siteId);
+
+        if (!$rules) {
+            return;
+        }
+
+        if (
+            count($rules) !== 1
+            || !$this->isOwnedRoute($rules[0])
+        ) {
+            throw new \RuntimeException(
+                'Refusing to remove a modified rewrite rule.'
+            );
+        }
+
+        \Bitrix\Main\UrlRewriter::delete(
+            $siteId,
+            [
+                'CONDITION' => self::ROUTE_CONDITION,
+                'PATH' => self::ROUTE_PATH,
+            ]
+        );
+
+        if ($this->getRelatedRoutes($siteId)) {
+            throw new \RuntimeException(
+                'Unable to remove LeadTracker rewrite rule.'
+            );
+        }
+    }
+
+    /**
+     * Установка административного и публичного
+     * файлов-переходников и маршрута.
      */
     public function InstallFiles()
     {
-        $source = __DIR__
-            . '/admin/romb_leadtracker_leads.php';
+        $siteId = $this->getRouteSiteId();
 
-        $target = rtrim(
-            Application::getDocumentRoot(),
-            '/'
-        ) . '/bitrix/admin/romb_leadtracker_leads.php';
+        $files = $this->getInstalledFiles();
 
-        if (file_exists($target) || is_link($target)) {
-            throw new \RuntimeException(
-                'LeadTracker admin entry already exists.'
-            );
-        }
+        $this->assertRouteAvailable($siteId);
 
-        $content = file_get_contents($source);
-
-        if ($content === false) {
-            throw new \RuntimeException(
-                'Unable to read admin entry source.'
-            );
-        }
-
-        // Режим x не позволяет перезаписать чужой файл.
-        $handle = @fopen($target, 'xb');
-
-        if ($handle === false) {
-            throw new \RuntimeException(
-                'Unable to create admin entry.'
-            );
-        }
-
-        $success = false;
-
-        try {
+        foreach ($files as $source => $target) {
             if (
-                fwrite($handle, $content) !== strlen($content)
-                || !fflush($handle)
+                !is_file($source)
+                || !is_readable($source)
+                || !is_dir(dirname($target))
+                || !is_writable(dirname($target))
             ) {
                 throw new \RuntimeException(
-                    'Unable to write admin entry.'
+                    'Invalid entry point source or destination.'
                 );
             }
 
-            $success = true;
+            if (file_exists($target) || is_link($target)) {
+                throw new \RuntimeException(
+                    'LeadTracker entry point already exists.'
+                );
+            }
+        }
 
-        } finally {
-            fclose($handle);
+        $createdFiles = [];
 
-            if (!$success && is_file($target)) {
-                if (!@unlink($target)) {
+        $routeAttempted = false;
+
+        try {
+            foreach ($files as $source => $target) {
+                $content = file_get_contents($source);
+
+                if ($content === false) {
+                    throw new \RuntimeException(
+                        'Unable to read entry point source.'
+                    );
+                }
+
+                $handle = @fopen($target, 'xb');
+
+                if ($handle === false) {
+                    throw new \RuntimeException(
+                        'Unable to create entry point.'
+                    );
+                }
+
+                $createdFiles[] = $target;
+
+                try {
+                    if (
+                        fwrite($handle, $content)
+                            !== strlen($content)
+                        || !fflush($handle)
+                    ) {
+                        throw new \RuntimeException(
+                            'Unable to write entry point.'
+                        );
+                    }
+                } finally {
+                    fclose($handle);
+                }
+            }
+
+            $routeAttempted = true;
+
+            \Bitrix\Main\UrlRewriter::add(
+                $siteId,
+                $this->getRouteFields()
+            );
+
+            $rules = $this->getRelatedRoutes($siteId);
+
+            if (
+                count($rules) !== 1
+                || !$this->isOwnedRoute($rules[0])
+            ) {
+                throw new \RuntimeException(
+                    'Unable to register LeadTracker rewrite rule.'
+                );
+            }
+
+        } catch (\Throwable $exception) {
+
+            if ($routeAttempted) {
+                try {
+                    $this->removeRoute($siteId);
+                } catch (\Throwable $rollbackException) {
                     error_log(
-                        '[romb.leadtracker] ' .
-                        'Unable to remove incomplete admin entry.'
+                        '[romb.leadtracker] Route rollback failed: '
+                        . get_class($rollbackException)
                     );
                 }
             }
+
+            foreach (array_reverse($createdFiles) as $target) {
+                if (
+                    is_link($target)
+                    || (
+                        file_exists($target)
+                        && !@unlink($target)
+                    )
+                ) {
+                    error_log(
+                        '[romb.leadtracker] File rollback failed.'
+                    );
+                }
+            }
+
+            throw $exception;
         }
 
         return true;
     }
 
     /**
-     * Удаление установленной административной страницы.
+     * Деинсталляция файлов и правила маршрутизации.
      *
      * Изменённые и посторонние файлы не удаляются.
      */
     public function UnInstallFiles()
     {
-        $source = __DIR__
-            . '/admin/romb_leadtracker_leads.php';
+        $siteId = $this->getRouteSiteId();
 
-        $target = rtrim(
-            Application::getDocumentRoot(),
-            '/'
-        ) . '/bitrix/admin/romb_leadtracker_leads.php';
+        $files = $this->getInstalledFiles();
 
-        if (is_link($target)) {
-            throw new \RuntimeException(
-                'Admin entry is a symbolic link.'
-            );
+        // Сначала проверяем все файлы,
+        // только затем начинаем удаление.
+        foreach ($files as $source => $target) {
+            if (is_link($target)) {
+                throw new \RuntimeException(
+                    'Entry point is a symbolic link.'
+                );
+            }
+
+            if (!file_exists($target)) {
+                continue;
+            }
+
+            if (
+                !is_file($target)
+                || !is_file($source)
+                || hash_file('sha256', $target) === false
+                || hash_file('sha256', $target)
+                    !== hash_file('sha256', $source)
+            ) {
+                throw new \RuntimeException(
+                    'Refusing to remove modified entry point.'
+                );
+            }
         }
 
-        if (!file_exists($target)) {
-            return true;
-        }
+        $this->removeRoute($siteId);
 
-        if (
-            !is_file($target)
-            || !is_file($source)
-            || hash_file('sha256', $target) === false
-            || hash_file('sha256', $target)
-                !== hash_file('sha256', $source)
-        ) {
-            throw new \RuntimeException(
-                'Refusing to remove modified admin entry.'
-            );
-        }
-
-        if (!@unlink($target)) {
-            throw new \RuntimeException(
-                'Unable to remove admin entry.'
-            );
+        foreach ($files as $target) {
+            if (
+                file_exists($target)
+                && !@unlink($target)
+            ) {
+                throw new \RuntimeException(
+                    'Unable to remove LeadTracker entry point.'
+                );
+            }
         }
 
         return true;
@@ -347,6 +604,16 @@ class romb_leadtracker extends CModule
             10
         );
 
+        EventManager::getInstance()
+            ->registerEventHandlerCompatible(
+                'main',
+                'OnBeforeEventAdd',
+                $this->MODULE_ID,
+                \Romb\LeadTracker\Event\MailHandler::class,
+                'onBeforeEventAdd',
+                100
+            );
+
         return true;
     }
 
@@ -362,6 +629,15 @@ class romb_leadtracker extends CModule
             \Romb\LeadTracker\Event\FormHandler::class,
             'onAfterResultAdd'
         );
+
+        EventManager::getInstance()
+            ->unRegisterEventHandler(
+                'main',
+                'OnBeforeEventAdd',
+                $this->MODULE_ID,
+                \Romb\LeadTracker\Event\MailHandler::class,
+                'onBeforeEventAdd'
+            );
 
         return true;
     }

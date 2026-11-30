@@ -26,5 +26,14 @@ Loader::registerAutoLoadClasses(
 
         'Romb\LeadTracker\Admin\LeadList' =>
             'lib/admin/leadlist.php',
+
+        'Romb\LeadTracker\Service\StatusService' =>
+            'lib/service/statusservice.php',
+
+        'Romb\LeadTracker\Service\StatusLink' =>
+            'lib/service/statuslink.php',
+
+        'Romb\LeadTracker\Event\MailHandler' =>
+            'lib/event/mailhandler.php',
     ]
 );
