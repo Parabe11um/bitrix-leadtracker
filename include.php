@@ -23,5 +23,8 @@ Loader::registerAutoLoadClasses(
 
         'Romb\LeadTracker\Service\OverdueLogger' =>
             'lib/service/overduelogger.php',
+
+        'Romb\LeadTracker\Admin\LeadList' =>
+            'lib/admin/leadlist.php',
     ]
 );

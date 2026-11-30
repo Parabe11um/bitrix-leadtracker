@@ -82,6 +82,8 @@ class romb_leadtracker extends CModule
 
             $this->InstallAgents();
 
+            $this->InstallFiles();
+
             return true;
 
         } catch (\Throwable $exception) {
@@ -149,6 +151,8 @@ class romb_leadtracker extends CModule
         }
 
         try {
+            $this->UnInstallFiles();
+
             $this->UnInstallAgents();
 
             $this->UnInstallEvents();
@@ -172,6 +176,120 @@ class romb_leadtracker extends CModule
 
             return false;
         }
+    }
+
+    /**
+     * Установка административной страницы.
+     *
+     * Существующие файлы не перезаписываются.
+     */
+    public function InstallFiles()
+    {
+        $source = __DIR__
+            . '/admin/romb_leadtracker_leads.php';
+
+        $target = rtrim(
+            Application::getDocumentRoot(),
+            '/'
+        ) . '/bitrix/admin/romb_leadtracker_leads.php';
+
+        if (file_exists($target) || is_link($target)) {
+            throw new \RuntimeException(
+                'LeadTracker admin entry already exists.'
+            );
+        }
+
+        $content = file_get_contents($source);
+
+        if ($content === false) {
+            throw new \RuntimeException(
+                'Unable to read admin entry source.'
+            );
+        }
+
+        // Режим x не позволяет перезаписать чужой файл.
+        $handle = @fopen($target, 'xb');
+
+        if ($handle === false) {
+            throw new \RuntimeException(
+                'Unable to create admin entry.'
+            );
+        }
+
+        $success = false;
+
+        try {
+            if (
+                fwrite($handle, $content) !== strlen($content)
+                || !fflush($handle)
+            ) {
+                throw new \RuntimeException(
+                    'Unable to write admin entry.'
+                );
+            }
+
+            $success = true;
+
+        } finally {
+            fclose($handle);
+
+            if (!$success && is_file($target)) {
+                if (!@unlink($target)) {
+                    error_log(
+                        '[romb.leadtracker] ' .
+                        'Unable to remove incomplete admin entry.'
+                    );
+                }
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Удаление установленной административной страницы.
+     *
+     * Изменённые и посторонние файлы не удаляются.
+     */
+    public function UnInstallFiles()
+    {
+        $source = __DIR__
+            . '/admin/romb_leadtracker_leads.php';
+
+        $target = rtrim(
+            Application::getDocumentRoot(),
+            '/'
+        ) . '/bitrix/admin/romb_leadtracker_leads.php';
+
+        if (is_link($target)) {
+            throw new \RuntimeException(
+                'Admin entry is a symbolic link.'
+            );
+        }
+
+        if (!file_exists($target)) {
+            return true;
+        }
+
+        if (
+            !is_file($target)
+            || !is_file($source)
+            || hash_file('sha256', $target) === false
+            || hash_file('sha256', $target)
+                !== hash_file('sha256', $source)
+        ) {
+            throw new \RuntimeException(
+                'Refusing to remove modified admin entry.'
+            );
+        }
+
+        if (!@unlink($target)) {
+            throw new \RuntimeException(
+                'Unable to remove admin entry.'
+            );
+        }
+
+        return true;
     }
 
     /**
