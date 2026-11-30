@@ -1,6 +1,7 @@
 <?php
 
 use Bitrix\Main\Application;
+use Bitrix\Main\EventManager;
 use Bitrix\Main\Loader;
 use Bitrix\Main\Localization\Loc;
 use Bitrix\Main\ModuleManager;
@@ -75,6 +76,8 @@ class romb_leadtracker extends CModule
 
             $tableCreated = true;
 
+            $this->InstallEvents();
+
             ModuleManager::registerModule($this->MODULE_ID);
 
             return true;
@@ -93,6 +96,8 @@ class romb_leadtracker extends CModule
                 && !ModuleManager::isModuleInstalled($this->MODULE_ID)
             ) {
                 try {
+                    $this->UnInstallEvents();
+
                     $this->UnInstallDB();
 
                 } catch (\Throwable $rollbackException) {
@@ -123,6 +128,8 @@ class romb_leadtracker extends CModule
         }
 
         try {
+            $this->UnInstallEvents();
+
             $this->UnInstallDB();
 
             ModuleManager::unRegisterModule($this->MODULE_ID);
@@ -142,6 +149,39 @@ class romb_leadtracker extends CModule
 
             return false;
         }
+    }
+
+    /**
+     * Регистрация обработчиков событий.
+     */
+    public function InstallEvents()
+    {
+        EventManager::getInstance()->registerEventHandlerCompatible(
+            'form',
+            'onAfterResultAdd',
+            $this->MODULE_ID,
+            \Romb\LeadTracker\Event\FormHandler::class,
+            'onAfterResultAdd',
+            10
+        );
+
+        return true;
+    }
+
+    /**
+     * Удаление обработчиков событий.
+     */
+    public function UnInstallEvents()
+    {
+        EventManager::getInstance()->unRegisterEventHandler(
+            'form',
+            'onAfterResultAdd',
+            $this->MODULE_ID,
+            \Romb\LeadTracker\Event\FormHandler::class,
+            'onAfterResultAdd'
+        );
+
+        return true;
     }
 
     /**

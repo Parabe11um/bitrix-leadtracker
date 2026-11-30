@@ -11,7 +11,7 @@ use Bitrix\Main\ORM\Fields\StringField;
 use Bitrix\Main\ORM\Fields\Validators\LengthValidator;
 use Bitrix\Main\ORM\Fields\Validators\RangeValidator;
 use Bitrix\Main\ORM\Fields\Validators\RegExpValidator;
-use Bitrix\Main\Type\DateTime;
+use Bitrix\Main\DB\SqlExpression;
 
 /**
  * ORM-сущность заявок веб-форм.
@@ -55,9 +55,10 @@ class LeadTable extends DataManager
                 ->configureRequired(),
 
             (new DatetimeField('DATE_CREATED'))
+                ->configureUseTimezone(false)
                 ->configureDefaultValue(
-                    static function (): DateTime {
-                        return new DateTime();
+                    static function (): SqlExpression {
+                        return new SqlExpression('CURRENT_TIMESTAMP');
                     }
                 ),
 
